@@ -342,6 +342,17 @@ ${extra ? `<tr><td colspan="13" style="padding:8px 5px 3px 5px;font-size:6.5pt;f
         if (!checksum) throw new Error('Data file has no checksum; refusing to format unverified figures.');
         const actual = require('crypto').createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex');
         if (actual !== String(checksum).toLowerCase()) throw new Error('Data checksum mismatch: the figures differ from what NetSuite sent.');
+        // Authenticity: NetSuite signs the compact JSON (without "checksum" and "signature") with HMAC-SHA256 using a
+        // secret key. The key reaches this script only through the DSR_HMAC_KEY environment variable.
+        const key = (process.env.DSR_HMAC_KEY || '').trim();
+        if (!key) throw new Error('No signing key provided (DSR_HMAC_KEY); refusing to format unverified figures.');
+        const { signature, ...signed } = payload;
+        if (!signature) throw new Error('Data file is not signed; refusing to format figures that may not come from NetSuite.');
+        const expected = require('crypto').createHmac('sha256', Buffer.from(key, 'utf8')).update(JSON.stringify(signed), 'utf8').digest();
+        const given = Buffer.from(String(signature).toLowerCase(), 'hex');
+        if (given.length !== expected.length || !require('crypto').timingSafeEqual(given, expected)) {
+            throw new Error('Data signature invalid: this file was not produced by NetSuite with the current key.');
+        }
         const req = (cond, msg) => { if (!cond) throw new Error(msg); };
         req(/^\d{4}-\d{2}-\d{2}$/.test(data.asOf), 'asOf missing or malformed');
         req(data.countries && data.countries.AU && data.countries.NZ, 'countries.AU / countries.NZ missing');
