@@ -466,9 +466,34 @@ ${m.warnings.length ? `<br><br><span style="color:${RED.fg}"><b>Check:</b><br>${
         return `<div style="background:#FFFFFF;padding:8px 0">${topMark}${tables}${chart}${warn}${footer}</div>`;
     };
 
-    const renderChartPng = async (m) => {
+    // Launch Chromium. Playwright expects one exact browser build; when the environment ships a different build,
+    // fall back to any Chromium found in the usual browser folders rather than losing the chart.
+    const launchChromium = async () => {
         const { chromium } = require('playwright');
-        const browser = await chromium.launch();
+        try { return await chromium.launch(); } catch (first) {
+            const roots = [process.env.PLAYWRIGHT_BROWSERS_PATH, '/opt/pw-browsers',
+                path.join(require('os').homedir(), '.cache', 'ms-playwright')].filter(Boolean);
+            const found = [];
+            for (const root of roots) {
+                let dirs = [];
+                try { dirs = fs.readdirSync(root); } catch (e) { continue; }
+                for (const d of dirs.filter((x) => /^chromium/.test(x)).sort().reverse()) {
+                    for (const rel of ['chrome-linux/headless_shell', 'chrome-linux/chrome', 'chrome-linux64/chrome',
+                        'chrome-headless-shell-linux64/chrome-headless-shell']) {
+                        const exe = path.join(root, d, rel);
+                        if (fs.existsSync(exe)) found.push(exe);
+                    }
+                }
+            }
+            for (const exe of found) {
+                try { return await chromium.launch({ executablePath: exe }); } catch (e) { /* try the next one */ }
+            }
+            throw new Error(`${first.message.split('\n')[0]} (also tried: ${found.join(', ') || 'no Chromium found'})`);
+        }
+    };
+
+    const renderChartPng = async (m) => {
+        const browser = await launchChromium();
         try {
             const page = await browser.newPage({ viewport: { width: 720, height: 380 }, deviceScaleFactor: 2 });
             await page.setContent(`<!doctype html><html><body style="margin:0;background:#FFFFFF">
