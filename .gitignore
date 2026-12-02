@@ -1,0 +1,3 @@
+node_modules/
+tests/stp/out/
+package-lock.json
