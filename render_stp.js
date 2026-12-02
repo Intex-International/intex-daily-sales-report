@@ -2,10 +2,10 @@
 /**
  * STP report - formatter.
  *
- * Reads the JSON data file NetSuite attaches to its daily STP email (schema intex-stp/1) and writes,
+ * Reads the JSON data file NetSuite attaches to its daily STP email (schema intex-stp/2) and writes,
  * into the output folder:
- *   STP_Report_YYYY-MM-DD.html            the email body: Intex chart, one chart per branch (embedded PNGs)
- *   STP_Report_YYYY-MM-DD.pdf             the same report as an A4 PDF
+ *   STP_Report_YYYY-MM-DD.html            the email body: Intex AU and Intex NZ, then one card per branch (embedded PNGs)
+ *   STP_Report_YYYY-MM-DD.pdf             the same report as a one-page A4 PDF
  *   STP_Report_YYYY-MM-DD.manifest.json   what was produced; written LAST
  *
  * Usage:  STP_HMAC_KEY=<key> node render_stp.js <data.json> <outDir>
@@ -19,11 +19,30 @@ const fs = require('fs');
 const path = require('path');
 const nodeCrypto = require('crypto');
 
-const C = { ink: '#1B1B19', muted: '#5A5954', rule: '#DAD7CF', faint: '#ECEAE4', grid: '#E4E1D9', navy: '#1F3A5F' };
+const C = { ink: '#1B1B19', muted: '#5A5954', rule: '#DAD7CF', navy: '#1F3A5F' };
 const GOOD = '#1E6B34', GOOD_BG = '#E2F2E5', BAD = '#B3261E';
 const FONT = "'Helvetica Neue', Helvetica, Arial, sans-serif";
-const STATUS_TEXT = { BRANCH: 'Branch achieved', BRANCH_AND_INTEX: 'Branch and Intex achieved' };
 const BRANCH_ORDER = ['VIC', 'NSW', 'QLD', 'SA', 'WA', 'TAS', 'NZ'];
+
+// Status wording agreed with the user (Dec 2026). "strong" = solid green label, otherwise pale green.
+const BRANCH_STATUS = {
+    SALES_ON_TRACK: { text: 'Branch sales on track', strong: false },
+    SALES_GP_ON_TRACK: { text: 'Branch sales and GP on track', strong: false },
+    SALES_MET: { text: 'Branch sales met', strong: true },
+    SALES_GP_MET: { text: 'Branch sales and GP met', strong: true }
+};
+const INTEX_STATUS = {
+    INTEX_SALES_ON_TRACK: { text: 'Intex Sales bonus on track', strong: false },
+    INTEX_SALES_GP_ON_TRACK: { text: 'Intex Sales and GP bonus on track', strong: false },
+    INTEX_ACHIEVED: { text: 'Intex Sales bonus achieved', strong: true }
+};
+// Labels on the Intex AU / Intex NZ cards, from the same status codes as a branch.
+const INTEX_CARD_STATUS = {
+    SALES_ON_TRACK: { text: 'Sales on track', strong: false },
+    SALES_GP_ON_TRACK: { text: 'Sales and GP on track', strong: false },
+    SALES_MET: { text: 'Sales met', strong: true },
+    SALES_GP_MET: { text: 'Sales and GP met', strong: true }
+};
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -35,8 +54,10 @@ const pctText = (p) => (p === null || p === undefined ? 'n/a' : `${(p * 100).toF
 
 // ---------- Model from the NetSuite JSON (verified) ----------
 
+const NUM_FIELDS = ['salesMtdPct', 'gpMtdPct', 'salesMonthPct', 'gpMonthPct'];
+
 const buildModel = (data) => {
-    if (!data || data.schema !== 'intex-stp/1') throw new Error(`Unexpected schema: ${data && data.schema}`);
+    if (!data || data.schema !== 'intex-stp/2') throw new Error(`Unexpected schema: ${data && data.schema} (this renderer needs intex-stp/2)`);
     const { checksum, ...payload } = data;
     if (!checksum) throw new Error('Data file has no checksum; refusing to format unverified figures.');
     const actual = nodeCrypto.createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex');
@@ -52,40 +73,50 @@ const buildModel = (data) => {
     }
     const req = (cond, msg) => { if (!cond) throw new Error(msg); };
     req(/^\d{4}-\d{2}-\d{2}$/.test(data.asOf), 'asOf missing or malformed');
-    req(data.intex && typeof data.intex.salesPct === 'number' && typeof data.intex.gpPct === 'number', 'intex percentages missing');
+    req(data.rules && typeof data.rules.salesTarget === 'number' && typeof data.rules.gpTarget === 'number', 'rules missing');
+    req(data.intex && data.intex.AU && data.intex.NZ, 'intex AU/NZ missing');
+    ['AU', 'NZ'].forEach((c) => NUM_FIELDS.forEach((f) => req(data.intex[c][f] === null || typeof data.intex[c][f] === 'number', `intex ${c} ${f} missing`)));
     req(Array.isArray(data.branches), 'branches missing');
     const byName = {};
     data.branches.forEach((b) => { byName[b.name] = b; });
-    BRANCH_ORDER.forEach((n) => req(byName[n], `branch ${n} missing`));
-    const warnings = Array.isArray(data.warnings) ? data.warnings.slice() : [];
+    BRANCH_ORDER.forEach((n) => {
+        req(byName[n], `branch ${n} missing`);
+        NUM_FIELDS.forEach((f) => req(byName[n][f] === null || typeof byName[n][f] === 'number', `branch ${n} ${f} missing`));
+    });
+
     // Consistency check only (never changes what is shown): statuses must follow the stated rules.
-    const gate = data.rules && data.rules.gpGate, tgt = data.rules && data.rules.salesTarget;
-    if (typeof gate === 'number' && typeof tgt === 'number') {
-        const gateMet = data.intex.gpPct >= gate, intexMet = data.intex.salesPct >= tgt;
-        if (gateMet !== !!data.intex.gpGateMet || intexMet !== !!data.intex.salesMet) warnings.push('Intex test results do not match the percentages; check the NetSuite script.');
-        BRANCH_ORDER.forEach((n) => {
-            const b = byName[n];
-            const want = gateMet && b.salesPct !== null && b.salesPct >= tgt ? (intexMet ? 'BRANCH_AND_INTEX' : 'BRANCH') : null;
-            if ((b.status || null) !== want) warnings.push(`${n} status does not match its percentage; check the NetSuite script.`);
-        });
-    }
-    return { asOf: data.asOf, intex: data.intex, rules: data.rules || {}, branches: BRANCH_ORDER.map((n) => byName[n]), warnings };
+    const warnings = Array.isArray(data.warnings) ? data.warnings.slice() : [];
+    const st = data.rules.salesTarget, gt = data.rules.gpTarget;
+    const ge = (v, t) => v !== null && v >= t;
+    const statusOf = (m) => (ge(m.salesMonthPct, st) ? (ge(m.gpMonthPct, gt) ? 'SALES_GP_MET' : 'SALES_MET')
+        : ge(m.salesMtdPct, st) ? (ge(m.gpMtdPct, gt) ? 'SALES_GP_ON_TRACK' : 'SALES_ON_TRACK') : null);
+    ['AU', 'NZ'].forEach((c) => { if ((data.intex[c].status || null) !== statusOf(data.intex[c])) warnings.push(`Intex ${c} status does not match its percentages; check the NetSuite script.`); });
+    BRANCH_ORDER.forEach((n) => {
+        const b = byName[n], ix = data.intex[b.country];
+        const s = statusOf(b);
+        const i = !s ? null : (ge(ix.salesMonthPct, st) && ge(ix.gpMonthPct, gt) && ge(b.salesMonthPct, st) && ge(b.gpMonthPct, gt)) ? 'INTEX_ACHIEVED'
+            : (ge(ix.salesMtdPct, st) && ge(ix.gpMtdPct, gt)) ? 'INTEX_SALES_GP_ON_TRACK' : ge(ix.salesMtdPct, st) ? 'INTEX_SALES_ON_TRACK' : null;
+        if ((b.status || null) !== s || (b.intexStatus || null) !== i) warnings.push(`${n} status does not match its percentages; check the NetSuite script.`);
+    });
+    return {
+        asOf: data.asOf, rules: data.rules, workingDays: data.workingDays || {},
+        intex: data.intex, branches: BRANCH_ORDER.map((n) => byName[n]), warnings
+    };
 };
 
 // ---------- Charts (SVG; turned into PNG for the email) ----------
 
-// Top of the chart: at least 120% (room above the 100% line), else the highest bar + ~12%, in 10% steps.
-const yMaxFor = (vals) => Math.max(120, Math.ceil((Math.max.apply(null, vals) * 100 + 12) / 10) * 10);
+// Top of the chart: at least 120%, else the highest bar + ~12%, in 10% steps.
+const yMaxFor = (vals) => Math.max(120, Math.ceil((Math.max.apply(null, vals.map((v) => v || 0)) * 100 + 12) / 10) * 10);
 
-// bars: [{ label, pct (ratio), target (ratio), targetLabel }]
-const barChart = (bars, W, H, fixedMax) => {
-    const top = 22, bottom = 34, left = 14, right = 14;
-    const max = fixedMax || yMaxFor(bars.map((b) => b.pct || 0));
+// bars: [{ label, pct (ratio), target (ratio) }]. No % scale and no target text: the value is on the bar
+// and the dashed line marks the target.
+const barChart = (bars, W, H, max) => {
+    const top = 14, bottom = 30, left = 14, right = 14;
     const ph = H - top - bottom, pw = W - left - right;
     const y = (v) => top + ph * (1 - Math.min(Math.max(v, 0), max) / max);
     let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif">`;
     s += `<rect width="${W}" height="${H}" fill="#FFFFFF"/>`;
-    // No % scale on the left: the value is on the bar and the target is labelled on its line. Baseline only.
     s += `<line x1="${left}" x2="${W - right}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="${C.rule}" stroke-width="1"/>`;
     const slot = pw / bars.length, bw = Math.min(70, slot * 0.42);
     bars.forEach((b, i) => {
@@ -93,103 +124,99 @@ const barChart = (bars, W, H, fixedMax) => {
         const cx = left + slot * (i + 0.5), colour = v >= tv ? GOOD : BAD;
         s += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(0) - y(v)).toFixed(1)}" fill="${colour}"/>`;
         s += `<line x1="${(cx - bw / 2 - 14).toFixed(1)}" x2="${(cx + bw / 2 + 14).toFixed(1)}" y1="${y(tv).toFixed(1)}" y2="${y(tv).toFixed(1)}" stroke="${C.ink}" stroke-width="2" stroke-dasharray="5 4"/>`;
-        s += `<text x="${(cx + bw / 2 + 16).toFixed(1)}" y="${(y(tv) + 4).toFixed(1)}" font-size="10" fill="${C.ink}">${esc(b.targetLabel)}</text>`;
         const inside = y(0) - y(v) >= 30;
         // Inside the bar the label sits near the top; if the target line would run through it, drop it below the line.
         let ly = inside ? y(v) + 18 : y(v) - 7;
         if (inside && y(tv) > y(v) - 2 && y(tv) < y(v) + 24 && y(0) - y(tv) >= 26) ly = y(tv) + 18;
         s += `<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="${W < 400 ? 13 : 15}" font-weight="bold" fill="${inside ? '#FFFFFF' : C.ink}" text-anchor="middle">${esc(pctText(b.pct))}</text>`;
-        s += `<text x="${cx.toFixed(1)}" y="${H - 12}" font-size="12" fill="${C.muted}" text-anchor="middle">${esc(b.label)}</text>`;
+        s += `<text x="${cx.toFixed(1)}" y="${H - 10}" font-size="12" fill="${C.muted}" text-anchor="middle">${esc(b.label)}</text>`;
     });
     return s + '</svg>';
 };
 
-const intexChart = (m, H) => barChart([
-    { label: 'Intex sales', pct: m.intex.salesPct, target: m.rules.salesTarget || 1, targetLabel: 'target 100%' },
-    { label: 'Intex GP', pct: m.intex.gpPct, target: m.rules.gpGate || 0.9, targetLabel: 'gate 90%' }
-], 640, H || 280);
-// All branch charts share one scale so bars can be compared at a glance.
-const branchChart = (m, b, H) => barChart([
-    { label: 'Sales vs monthly target', pct: b.salesPct, target: m.rules.salesTarget || 1, targetLabel: '100%' }
-], 340, H || 230, yMaxFor(m.branches.map((x) => x.salesPct || 0)));
+const twoBars = (m, x) => [
+    { label: 'Sales vs MTD budget', pct: x.salesMtdPct, target: m.rules.salesTarget },
+    { label: 'GP vs MTD budget', pct: x.gpMtdPct, target: m.rules.gpTarget }
+];
+// Intex AU and NZ share one scale; all branches share another.
+const intexMax = (m) => yMaxFor(['AU', 'NZ'].reduce((a, c) => a.concat([m.intex[c].salesMtdPct, m.intex[c].gpMtdPct]), []));
+const branchMax = (m) => yMaxFor(m.branches.reduce((a, b) => a.concat([b.salesMtdPct, b.gpMtdPct]), []));
+const intexChart = (m, c, W, H) => barChart(twoBars(m, m.intex[c]), W, H, intexMax(m));
+const branchChart = (m, b, W, H) => barChart(twoBars(m, b), W, H, branchMax(m));
 
 // ---------- Shared pieces ----------
 
-const statusPill = (status) => {
-    if (!status) return '';
-    const strong = status === 'BRANCH_AND_INTEX';
-    return `<span style="display:inline-block;padding:3px 10px;border-radius:10px;font-size:12px;font-weight:bold;white-space:nowrap;`
-        + `background:${strong ? GOOD : GOOD_BG};color:${strong ? '#FFFFFF' : GOOD}">${esc(STATUS_TEXT[status] || '')}</span>`;
-};
-const intexPills = (m) => [
-    m.intex.gpGateMet ? statusPill('BRANCH').replace(STATUS_TEXT.BRANCH, 'GP gate achieved') : '',
-    m.intex.salesMet ? statusPill('BRANCH').replace(STATUS_TEXT.BRANCH, 'Intex sales achieved') : ''
-].filter(Boolean).join('&nbsp;&nbsp;');
+const pill = (st) => (!st ? '' : `<span style="display:inline-block;padding:3px 10px;border-radius:10px;font-size:12px;font-weight:bold;white-space:nowrap;`
+    + `background:${st.strong ? GOOD : GOOD_BG};color:${st.strong ? '#FFFFFF' : GOOD}">${esc(st.text)}</span>`);
+const branchPills = (b, sep) => [pill(BRANCH_STATUS[b.status]), pill(INTEX_STATUS[b.intexStatus])].filter(Boolean).join(sep);
 
 const FOOTNOTE = 'STP bonus for the month = your golden number &times; bonus % on the last day of the month';
-const sourceLine = (m) => `Month to date, ${displayDate(m.asOf)}: % of the full monthly target. Source: NetSuite invoices, credit memos and sales journals, product lines only, ex GST. `
-    + 'NT is excluded. Intex = all seven branches (AUD and NZD added together).';
+const LEGEND = 'Bars show % of the month-to-date budget. Dashed line = target: sales 100%, GP 90%.';
+const sourceLine = (m) => {
+    const wd = (c) => (m.workingDays[c] ? `${c} ${m.workingDays[c].elapsed} of ${m.workingDays[c].total}` : '');
+    return `Month to date, ${displayDate(m.asOf)}. MTD budget = monthly budget × working days elapsed ÷ working days in the month `
+        + `(${[wd('AU'), wd('NZ')].filter(Boolean).join(', ')}). "On track" = against the MTD budget; "met" and "achieved" = against the full month. `
+        + 'Source: NetSuite invoices, credit memos and sales journals, product lines only, ex GST. NT is excluded. '
+        + 'Intex AU = VIC, NSW, QLD, SA, WA, TAS (AUD); Intex NZ = NZ (NZD).';
+};
 
 // ---------- Email (table-based, inline styles; charts as PNG data URIs) ----------
 
 const renderEmail = (m, img) => {
     const W = 660;
-    const cell = (b) => `<td width="50%" valign="top" style="padding:6px">
+    const intexCell = (c) => `<td width="50%" valign="top" style="padding:6px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.rule};background:#FFFFFF;font-family:${FONT}">
 <tr><td style="padding:10px 10px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td style="font-family:${FONT};font-size:15px;font-weight:bold;color:${C.ink};height:24px">${esc(b.name)} STP</td>
-<td align="right" style="font-family:${FONT}">${statusPill(b.status) || '&nbsp;'}</td></tr></table></td></tr>
-<tr><td style="padding:4px 4px 6px"><img src="${img[b.name]}" width="306" alt="${esc(b.name)} sales ${esc(pctText(b.salesPct))} of monthly target" style="display:block;width:306px;max-width:100%;height:auto"></td></tr>
+<td style="font-family:${FONT};font-size:16px;font-weight:bold;color:${C.ink};height:24px">Intex ${c}</td>
+<td align="right" style="font-family:${FONT}">${pill(INTEX_CARD_STATUS[m.intex[c].status]) || '&nbsp;'}</td></tr></table></td></tr>
+<tr><td style="padding:4px 4px 6px"><img src="${img['INTEX_' + c]}" width="306" alt="Intex ${c}: sales ${esc(pctText(m.intex[c].salesMtdPct))}, GP ${esc(pctText(m.intex[c].gpMtdPct))} of MTD budget" style="display:block;width:306px;max-width:100%;height:auto"></td></tr>
 </table></td>`;
-    const rows = [];
-    for (let i = 0; i < m.branches.length; i += 2) {
-        const chunk = m.branches.slice(i, i + 2);
-        rows.push(`<tr>${chunk.map(cell).join('')}${'<td width="50%"></td>'.repeat(2 - chunk.length)}</tr>`);
-    }
+    const branchRow = (b) => `<tr><td style="padding:6px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.rule};background:#FFFFFF;font-family:${FONT}">
+<tr><td style="padding:10px 10px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td valign="top" style="font-family:${FONT};font-size:16px;font-weight:bold;color:${C.ink};height:24px">${esc(b.name)} STP</td>
+<td align="right" valign="top" style="font-family:${FONT};line-height:26px">${branchPills(b, '<br>') || '&nbsp;'}</td></tr></table></td></tr>
+<tr><td style="padding:4px 4px 6px"><img src="${img[b.name]}" width="640" alt="${esc(b.name)}: sales ${esc(pctText(b.salesMtdPct))}, GP ${esc(pctText(b.gpMtdPct))} of MTD budget" style="display:block;width:640px;max-width:100%;height:auto"></td></tr>
+</table></td></tr>`;
     return `<div style="background:#FFFFFF;padding:12px 0">
 <table role="presentation" width="${W}" cellpadding="0" cellspacing="0" align="center" style="font-family:${FONT};color:${C.ink}">
 <tr><td style="border-bottom:2px solid ${C.ink};padding-bottom:10px">
 <div style="font-size:12px;font-weight:bold;letter-spacing:0.08em;color:${C.navy}">STP REPORT &middot; MONTH TO DATE</div>
-<div style="font-family:Georgia,serif;font-size:24px;font-weight:bold">${esc(longDate(m.asOf))}</div></td></tr>
-<tr><td style="padding:16px 6px 0">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.rule};background:#FFFFFF">
-<tr><td style="padding:10px 12px 0;font-family:${FONT};font-size:16px;font-weight:bold">Intex STP</td></tr>
-<tr><td style="padding:4px 6px 0"><img src="${img.INTEX}" width="620" alt="Intex sales ${esc(pctText(m.intex.salesPct))} of target; Intex GP ${esc(pctText(m.intex.gpPct))} of budget" style="display:block;width:620px;max-width:100%;height:auto"></td></tr>
-<tr><td style="padding:4px 12px 12px;font-family:${FONT}">${intexPills(m) || '&nbsp;'}</td></tr>
-</table></td></tr>
-<tr><td style="padding-top:6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows.join('')}</table></td></tr>
+<div style="font-family:Georgia,serif;font-size:24px;font-weight:bold">${esc(longDate(m.asOf))}</div>
+<div style="font-size:12px;color:${C.muted};padding-top:4px">${esc(LEGEND)}</div></td></tr>
+<tr><td style="padding-top:10px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${intexCell('AU')}${intexCell('NZ')}</tr></table></td></tr>
+<tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${m.branches.map(branchRow).join('')}</table></td></tr>
 <tr><td style="padding:12px 6px 0;font-family:${FONT};font-size:13px;font-style:italic;color:#6B2A6B">${FOOTNOTE}</td></tr>
 <tr><td style="padding:10px 6px 0;font-family:${FONT};font-size:11px;color:${C.muted}">${esc(sourceLine(m))}
 ${m.warnings.length ? `<br><br><span style="color:${BAD}"><b>Check:</b><br>${m.warnings.map(esc).join('<br>')}</span>` : ''}</td></tr>
 </table></div>`;
 };
 
-// ---------- PDF (Chromium, A4 portrait, vector charts) ----------
+// ---------- PDF (Chromium, one A4 portrait page, vector charts) ----------
 
 const renderPdfHtml = (m) => `<!doctype html><html><head><meta charset="utf-8"><style>
-@page { size: A4 portrait; margin: 12mm; }
+@page { size: A4 portrait; margin: 10mm; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: ${FONT}; color: ${C.ink}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.kick { font-size: 11px; font-weight: bold; letter-spacing: .08em; color: ${C.navy}; }
-h1 { margin: 2px 0 0; font-family: Georgia, serif; font-size: 22px; }
-.head { border-bottom: 2px solid ${C.ink}; padding-bottom: 8px; margin-bottom: 12px; }
-.card { border: 1px solid ${C.rule}; padding: 8px 10px; break-inside: avoid; }
-.card h2 { margin: 0 0 4px; font-size: 14px; }
+.kick { font-size: 10px; font-weight: bold; letter-spacing: .08em; color: ${C.navy}; }
+h1 { margin: 2px 0 0; font-family: Georgia, serif; font-size: 20px; }
+.legend { font-size: 9.5px; color: ${C.muted}; margin-top: 3px; }
+.head { border-bottom: 2px solid ${C.ink}; padding-bottom: 6px; margin-bottom: 8px; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin-top: 6px; }
+.card { border: 1px solid ${C.rule}; padding: 6px 8px; break-inside: avoid; }
+.bhead { display: flex; justify-content: space-between; align-items: flex-start; min-height: 22px; gap: 6px; }
+.bhead h2 { margin: 2px 0 0; font-size: 13px; white-space: nowrap; }
+.pills { text-align: right; line-height: 20px; }
+.pills span { font-size: 10px !important; padding: 2px 8px !important; }
 .card svg { width: 100%; height: auto; display: block; }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
-.grid svg { width: 72%; margin: 0 auto; }
-.intex svg { width: 64%; margin: 0 auto; }
-.pillrow { min-height: 22px; }
-.bhead { display: flex; justify-content: space-between; align-items: center; min-height: 24px; margin-bottom: 4px; }
-.bhead h2 { margin: 0; }
-.foot { margin-top: 10px; font-size: 12px; font-style: italic; color: #6B2A6B; }
-.src { margin-top: 6px; font-size: 9.5px; color: ${C.muted}; }
-.warn { color: ${BAD}; }
 .notes { padding: 8px 6px; display: flex; flex-direction: column; justify-content: center; }
+.foot { font-size: 11px; font-style: italic; color: #6B2A6B; }
+.src { margin-top: 6px; font-size: 8.5px; color: ${C.muted}; }
+.warn { color: ${BAD}; }
 </style></head><body>
-<div class="head"><div class="kick">STP REPORT &middot; MONTH TO DATE</div><h1>${esc(longDate(m.asOf))}</h1></div>
-<div class="card intex"><h2>Intex STP</h2>${intexChart(m, 230)}<div class="pillrow">${intexPills(m)}</div></div>
-<div class="grid">${m.branches.map((b) => `<div class="card"><div class="bhead"><h2>${esc(b.name)} STP</h2>${statusPill(b.status)}</div>${branchChart(m, b, 165)}</div>`).join('')}
+<div class="head"><div class="kick">STP REPORT &middot; MONTH TO DATE</div><h1>${esc(longDate(m.asOf))}</h1><div class="legend">${esc(LEGEND)}</div></div>
+<div class="grid">${['AU', 'NZ'].map((c) => `<div class="card"><div class="bhead"><h2>Intex ${c}</h2><div class="pills">${pill(INTEX_CARD_STATUS[m.intex[c].status])}</div></div>${intexChart(m, c, 340, 130)}</div>`).join('')}</div>
+<div class="grid">${m.branches.map((b) => `<div class="card"><div class="bhead"><h2>${esc(b.name)} STP</h2><div class="pills">${branchPills(b, '<br>')}</div></div>${branchChart(m, b, 340, 118)}</div>`).join('')}
 <div class="notes"><div class="foot">${FOOTNOTE}</div>
 <div class="src">${esc(sourceLine(m))}${m.warnings.length ? `<div class="warn"><b>Check:</b><br>${m.warnings.map(esc).join('<br>')}</div>` : ''}</div></div></div>
 </body></html>`;
@@ -239,8 +266,9 @@ const main = async () => {
     try {
         browser = await launchChromium();
         const page = await browser.newPage({ deviceScaleFactor: 2 });
-        const img = { INTEX: await svgToPng(page, intexChart(m), 640, 280) };
-        for (const b of m.branches) img[b.name] = await svgToPng(page, branchChart(m, b), 340, 230);
+        const img = {};
+        for (const c of ['AU', 'NZ']) img['INTEX_' + c] = await svgToPng(page, intexChart(m, c, 320, 220), 320, 220);
+        for (const b of m.branches) img[b.name] = await svgToPng(page, branchChart(m, b, 640, 210), 640, 210);
         fs.writeFileSync(path.join(outDir, htmlFile), `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${renderEmail(m, img)}</body></html>`);
         await page.setContent(renderPdfHtml(m), { waitUntil: 'load' });
         await page.pdf({ path: path.join(outDir, pdfFile), format: 'A4', printBackground: true, preferCSSPageSize: true });
