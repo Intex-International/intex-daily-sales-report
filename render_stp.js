@@ -124,11 +124,23 @@ const barChart = (bars, W, H, max) => {
         const cx = left + slot * (i + 0.5), colour = v >= tv ? GOOD : BAD;
         s += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(0) - y(v)).toFixed(1)}" fill="${colour}"/>`;
         s += `<line x1="${(cx - bw / 2 - 14).toFixed(1)}" x2="${(cx + bw / 2 + 14).toFixed(1)}" y1="${y(tv).toFixed(1)}" y2="${y(tv).toFixed(1)}" stroke="${C.ink}" stroke-width="2" stroke-dasharray="5 4"/>`;
-        const inside = y(0) - y(v) >= 30;
-        // Inside the bar the label sits near the top; if the target line would run through it, drop it below the line.
-        let ly = inside ? y(v) + 18 : y(v) - 7;
-        if (inside && y(tv) > y(v) - 2 && y(tv) < y(v) + 24 && y(0) - y(tv) >= 26) ly = y(tv) + 18;
-        s += `<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="${W < 400 ? 13 : 15}" font-weight="bold" fill="${inside ? '#FFFFFF' : C.ink}" text-anchor="middle">${esc(pctText(b.pct))}</text>`;
+        // One rule for every bar: the value goes inside the bar whenever the text fits (height and width),
+        // otherwise just above the bar. Either way it never sits on the dashed target line.
+        const fsz = W < 400 ? 13 : 15, txt = pctText(b.pct), pad = 4;
+        const barH = y(0) - y(v), textW = txt.length * fsz * 0.6;
+        const fits = (h) => h >= fsz + 2 * pad;
+        const inside = fits(barH) && textW <= bw - 2 * pad;
+        let ly;
+        if (inside) {
+            ly = y(v) + pad + fsz - 2;
+            // Target line through the label: move the label just below the line if the bar still has room there.
+            if (y(tv) > y(v) - 2 && y(tv) < ly + 3 && y(0) - y(tv) >= fsz + 3 * pad) ly = y(tv) + 2 * pad + fsz - 1;
+        } else {
+            ly = y(v) - 6;
+            // Target line through the label above the bar: lift the label above the line.
+            if (y(tv) > ly - fsz && y(tv) < ly + 4) ly = y(tv) - 6;
+        }
+        s += `<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="${fsz}" font-weight="bold" fill="${inside ? '#FFFFFF' : C.ink}" text-anchor="middle">${esc(txt)}</text>`;
         s += `<text x="${cx.toFixed(1)}" y="${H - 10}" font-size="12" fill="${C.muted}" text-anchor="middle">${esc(b.label)}</text>`;
     });
     return s + '</svg>';
