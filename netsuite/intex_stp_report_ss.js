@@ -11,6 +11,8 @@
  *    plus journals posting to 40000 Sales (GP = their 40000 and 45000 lines). Amounts ex GST, subsidiary currency.
  *  - Branches: VIC, NSW, QLD, SA, WA, TAS, NZ. NT is excluded from everything in this report.
  *    AU OTHER territories (Online, Internal, Bunnings) and excluded territories are not in any branch.
+ *  - From report date 1 Jan 2027: Indent sales (item code starts "ID") and International sales (territory
+ *    "International", or currency not AUD/NZD) are excluded from actuals (journals: International only). Budgets unchanged.
  *  - Budgets from customrecord_intex_terr_budget; SA budget = SA/NT row - NT row.
  *  - MTD budget = monthly budget x working days elapsed / working days in month (Mon-Fri less public holidays,
  *    today counts), AU and NZ calendars separately - the same method as the Daily Sales Report.
@@ -77,9 +79,25 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
         holNZ: 'custscript_stp_hol_nz'           // NZ public holidays, YYYY-MM-DD comma-separated - same list as the DSR
     };
 
-    const SIGNING_SECRET_ID = 'custsecret_stp_hmac';
+    const SIGNING_SECRET_ID = 'custsecret_stp_report_signing_key';
     const SALES_ACCOUNT = '40000';
     const COGS_ACCOUNT = '45000';
+
+    // Indent and International sales are left out of actuals for report dates from 1 Jan 2027 (user decision,
+    // 10 Dec 2026; same rule and date as the Daily Sales Report). Budgets are unchanged.
+    //  - Indent = item code starts with "ID" (stock goes from the supplier straight to the customer).
+    //  - International = territory "International", or a transaction currency other than AUD / NZD.
+    const EXCLUSION_START = '2027-01-01';
+    const INDENT_ITEM_PREFIX = 'ID';
+    const INTERNATIONAL_TERRITORY = 'International';
+    const HOME_CURRENCIES = ['AUD', 'NZD'];
+    const exclusionsApply = (asOf) => asOf >= EXCLUSION_START;
+    // Extra WHERE conditions. Invoice / credit lines get all three; journals have no item, so no Indent test.
+    const exclusionSql = (territoryExpr, withItem) => [
+        withItem ? `AND tl.item NOT IN (SELECT ix.id FROM item ix WHERE UPPER(ix.itemid) LIKE '${INDENT_ITEM_PREFIX}%')` : '',
+        `AND NVL(${territoryExpr}, '-') <> '${INTERNATIONAL_TERRITORY}'`,
+        `AND BUILTIN.DF(t.currency) IN (${HOME_CURRENCIES.map((c) => `'${c}'`).join(', ')})`
+    ].filter(Boolean).join('\n              ');
 
     // ---------- Entry point ----------
 
@@ -103,7 +121,8 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
         };
         if (!splitList(p('holAU')).some((d) => d.slice(0, 4) === asOf.slice(0, 4))) warnings.push(`No AU public holidays listed for ${asOf.slice(0, 4)} (parameter custscript_stp_hol_au).`);
         if (!splitList(p('holNZ')).some((d) => d.slice(0, 4) === asOf.slice(0, 4))) warnings.push(`No NZ public holidays listed for ${asOf.slice(0, 4)} (parameter custscript_stp_hol_nz).`);
-        const actuals = getActuals(monthStart, asOf).concat(getJournals(monthStart, asOf));
+        const excl = exclusionsApply(asOf);
+        const actuals = getActuals(monthStart, asOf, excl).concat(getJournals(monthStart, asOf, excl));
         const budgets = getBudgets(month);
         const data = buildData(asOf, month, actuals, budgets, calendars, warnings);
 
@@ -123,7 +142,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
 
     // ---------- Data ----------
 
-    const getActuals = (from, to) => query.runSuiteQL({
+    const getActuals = (from, to, excl) => query.runSuiteQL({
         query: `
             SELECT tl.subsidiary AS sub,
                    BUILTIN.DF(t.cseg_f5_territory) AS territory,
@@ -139,13 +158,14 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
               AND NVL(BUILTIN.DF(tl.class), '(none)') NOT IN ('Complimentary Items', 'Miscellaneous')
               AND tl.subsidiary IN (${SUBSIDIARY.AU}, ${SUBSIDIARY.NZ})
               AND t.trandate BETWEEN TO_DATE(?, 'YYYY-MM-DD') AND TO_DATE(?, 'YYYY-MM-DD')
+              ${excl ? exclusionSql('BUILTIN.DF(t.cseg_f5_territory)', true) : ''}
             GROUP BY tl.subsidiary, BUILTIN.DF(t.cseg_f5_territory)`,
         params: [from, to]
     }).asMappedResults();
 
     // Same journal rule as the Daily Sales Report: journals with a 40000 Sales line count; their 40000 lines are
     // sales, GP is those lines less the same journal's 45000 COGS lines. Territory from the line, else the header.
-    const getJournals = (from, to) => query.runSuiteQL({
+    const getJournals = (from, to, excl) => query.runSuiteQL({
         query: `
             SELECT tl.subsidiary AS sub,
                    NVL(BUILTIN.DF(tl.cseg_f5_territory), BUILTIN.DF(t.cseg_f5_territory)) AS territory,
@@ -163,6 +183,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
               AND t.id IN (SELECT tal2.transaction FROM transactionaccountingline tal2
                            JOIN account a2 ON a2.id = tal2.account WHERE a2.acctnumber = '${SALES_ACCOUNT}')
               AND tl.subsidiary IN (${SUBSIDIARY.AU}, ${SUBSIDIARY.NZ})
+              ${excl ? exclusionSql('NVL(BUILTIN.DF(tl.cseg_f5_territory), BUILTIN.DF(t.cseg_f5_territory))', false) : ''}
             GROUP BY tl.subsidiary, NVL(BUILTIN.DF(tl.cseg_f5_territory), BUILTIN.DF(t.cseg_f5_territory))`,
         params: [from, to]
     }).asMappedResults();
@@ -292,7 +313,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
             rules: {
                 salesTarget: SALES_TARGET, gpTarget: GP_TARGET,
                 mtdBudget: 'monthly budget x working days elapsed / working days in month (today counts)',
-                excluded: 'NT', intex: 'AU = six AU branches (AUD); NZ = NZ (NZD)'
+                excluded: exclusionsApply(asOf) ? 'NT; Indent (item code ID...) and International (territory International or currency not AUD/NZD)' : 'NT', intex: 'AU = six AU branches (AUD); NZ = NZ (NZD)'
             },
             intex,
             branches,
@@ -300,7 +321,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
         };
     };
 
-    // Signed like the Daily Sales Report: HMAC-SHA256 of the compact JSON (API Secret custsecret_stp_hmac),
+    // Signed like the Daily Sales Report: HMAC-SHA256 of the compact JSON (API Secret custsecret_stp_report_signing_key),
     // then a SHA-256 checksum of the compact JSON including the signature.
     const buildJson = (data, baseName) => {
         let key;
@@ -368,5 +389,5 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
         return iso;
     };
 
-    return { execute, _test: { buildData, workingDays } };
+    return { execute, _test: { buildData, workingDays, getActuals, getJournals, exclusionsApply } };
 });
