@@ -135,12 +135,12 @@ const barChart = (bars, W, H, max) => {
 };
 
 const twoBars = (m, x) => [
-    { label: 'Sales vs MTD budget', pct: x.salesMtdPct, target: m.rules.salesTarget },
-    { label: 'GP vs MTD budget', pct: x.gpMtdPct, target: m.rules.gpTarget }
+    { label: 'Sales vs monthly target', pct: x.salesMonthPct, target: m.rules.salesTarget },
+    { label: 'GP vs monthly target', pct: x.gpMonthPct, target: m.rules.gpTarget }
 ];
 // Company AU and NZ share one scale; all branches share another.
-const intexMax = (m) => yMaxFor(['AU', 'NZ'].reduce((a, c) => a.concat([m.intex[c].salesMtdPct, m.intex[c].gpMtdPct]), []));
-const branchMax = (m) => yMaxFor(m.branches.reduce((a, b) => a.concat([b.salesMtdPct, b.gpMtdPct]), []));
+const intexMax = (m) => yMaxFor(['AU', 'NZ'].reduce((a, c) => a.concat([m.intex[c].salesMonthPct, m.intex[c].gpMonthPct]), []));
+const branchMax = (m) => yMaxFor(m.branches.reduce((a, b) => a.concat([b.salesMonthPct, b.gpMonthPct]), []));
 const intexChart = (m, c, W, H) => barChart(twoBars(m, m.intex[c]), W, H, intexMax(m));
 const branchChart = (m, b, W, H) => barChart(twoBars(m, b), W, H, branchMax(m));
 
@@ -151,11 +151,11 @@ const pill = (st) => (!st ? '' : `<span style="display:inline-block;padding:3px 
 const branchPills = (b, sep) => [pill(BRANCH_STATUS[b.status]), pill(INTEX_STATUS[b.intexStatus])].filter(Boolean).join(sep);
 
 const FOOTNOTE = 'STP bonus for the month = your golden number &times; bonus % on the last day of the month';
-const LEGEND = 'Bars show % of the month-to-date budget. Dashed line = target: sales 100%, GP 90%.';
+const LEGEND = 'Bars show % of the monthly target. Dashed line = target: sales 100%, GP 90%.';
 const sourceLine = (m) => {
     const wd = (c) => (m.workingDays[c] ? `${c} ${m.workingDays[c].elapsed} of ${m.workingDays[c].total}` : '');
-    return `Month to date, ${displayDate(m.asOf)}. MTD budget = monthly budget × working days elapsed ÷ working days in the month `
-        + `(${[wd('AU'), wd('NZ')].filter(Boolean).join(', ')}). "On track" = against the MTD budget; "met" and "achieved" = against the full month. `
+    return `Month to date, ${displayDate(m.asOf)}. MTD target = monthly target × working days elapsed ÷ working days in the month `
+        + `(${[wd('AU'), wd('NZ')].filter(Boolean).join(', ')}). "On track" = against the MTD target; "met" and "achieved" = against the monthly target. `
         + 'Source: NetSuite invoices, credit memos and sales journals, product lines only, ex GST. NT is excluded. '
         + 'Company AU = VIC, NSW, QLD, SA, WA, TAS (AUD); Company NZ = NZ (NZD).';
 };
@@ -169,14 +169,14 @@ const renderEmail = (m, img) => {
 <tr><td style="padding:10px 10px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 <td style="font-family:${FONT};font-size:16px;font-weight:bold;color:${C.ink};height:24px">Company ${c}</td>
 <td align="right" style="font-family:${FONT}">${pill(INTEX_CARD_STATUS[m.intex[c].status]) || '&nbsp;'}</td></tr></table></td></tr>
-<tr><td style="padding:4px 4px 6px"><img src="${img['INTEX_' + c]}" width="306" alt="Company ${c}: sales ${esc(pctText(m.intex[c].salesMtdPct))}, GP ${esc(pctText(m.intex[c].gpMtdPct))} of MTD budget" style="display:block;width:306px;max-width:100%;height:auto"></td></tr>
+<tr><td style="padding:4px 4px 6px"><img src="${img['INTEX_' + c]}" width="306" alt="Company ${c}: sales ${esc(pctText(m.intex[c].salesMonthPct))}, GP ${esc(pctText(m.intex[c].gpMonthPct))} of monthly target" style="display:block;width:306px;max-width:100%;height:auto"></td></tr>
 </table></td>`;
     const branchRow = (b) => `<tr><td style="padding:6px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.rule};background:#FFFFFF;font-family:${FONT}">
 <tr><td style="padding:10px 10px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 <td valign="top" style="font-family:${FONT};font-size:16px;font-weight:bold;color:${C.ink};height:24px">${esc(b.name)} STP</td>
 <td align="right" valign="top" style="font-family:${FONT};line-height:26px">${branchPills(b, '<br>') || '&nbsp;'}</td></tr></table></td></tr>
-<tr><td style="padding:4px 4px 6px"><img src="${img[b.name]}" width="640" alt="${esc(b.name)}: sales ${esc(pctText(b.salesMtdPct))}, GP ${esc(pctText(b.gpMtdPct))} of MTD budget" style="display:block;width:640px;max-width:100%;height:auto"></td></tr>
+<tr><td style="padding:4px 4px 6px"><img src="${img[b.name]}" width="640" alt="${esc(b.name)}: sales ${esc(pctText(b.salesMonthPct))}, GP ${esc(pctText(b.gpMonthPct))} of monthly target" style="display:block;width:640px;max-width:100%;height:auto"></td></tr>
 </table></td></tr>`;
     return `<div style="background:#FFFFFF;padding:12px 0">
 <table role="presentation" width="${W}" cellpadding="0" cellspacing="0" align="center" style="font-family:${FONT};color:${C.ink}">
