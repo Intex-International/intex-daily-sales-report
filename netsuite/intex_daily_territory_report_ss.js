@@ -12,6 +12,9 @@
  *  - GP = NetSuite estimated gross profit on those lines.
  *  - Rows built from the Territory custom segment (cseg_f5_territory) via TERRITORY_MAP.
  *  - Budgeted MTD = monthly budget x (working days elapsed / working days in month).
+ *  - From report date 1 Jan 2027 (decided 10 Dec 2026): Indent sales (item code starts "ID") and International
+ *    sales (territory "International", or currency not AUD/NZD) are excluded from actuals and the pace chart.
+ *    Journals: International rule only (no item). Budgets unchanged. Same rule as the STP report.
  *
  * @NApiVersion 2.1
  * @NScriptType ScheduledScript
@@ -159,6 +162,21 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/render', 'N/file', 'N/enc
     const SALES_ACCOUNT = '40000';   // Sales
     const COGS_ACCOUNT = '45000';    // Cost of Goods Sold
 
+    // Indent / International exclusion (see header). Applies when the report date is on or after EXCLUSION_START.
+    //  - Indent = item code starts with "ID" (stock goes from the supplier straight to the customer).
+    //  - International = territory "International", or a transaction currency other than AUD / NZD.
+    const EXCLUSION_START = '2027-01-01';
+    const INDENT_ITEM_PREFIX = 'ID';
+    const INTERNATIONAL_TERRITORY = 'International';
+    const HOME_CURRENCIES = ['AUD', 'NZD'];
+    const exclusionsApply = (asOf) => asOf >= EXCLUSION_START;
+    // Extra WHERE conditions. Invoice / credit lines get all three; journals have no item, so no Indent test.
+    const exclusionSql = (asOf, territoryExpr, withItem) => (!exclusionsApply(asOf) ? '' : [
+        withItem ? `AND tl.item NOT IN (SELECT ix.id FROM item ix WHERE UPPER(ix.itemid) LIKE '${INDENT_ITEM_PREFIX}%')` : '',
+        `AND NVL(${territoryExpr}, '-') <> '${INTERNATIONAL_TERRITORY}'`,
+        `AND BUILTIN.DF(t.currency) IN (${HOME_CURRENCIES.map((c) => `'${c}'`).join(', ')})`
+    ].filter(Boolean).join('\n              '));
+
     const getActuals = (from, to) => {
         const sql = `
             SELECT tl.subsidiary AS sub,
@@ -177,6 +195,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/render', 'N/file', 'N/enc
               AND NVL(BUILTIN.DF(tl.class), '(none)') NOT IN ('Complimentary Items', 'Miscellaneous')
               AND tl.subsidiary IN (${COUNTRIES.map((c) => c.subsidiaryId).join(',')})
               AND t.trandate BETWEEN TO_DATE(?, 'YYYY-MM-DD') AND TO_DATE(?, 'YYYY-MM-DD')
+              ${exclusionSql(to, 'BUILTIN.DF(t.cseg_f5_territory)', true)}
             GROUP BY tl.subsidiary, BUILTIN.DF(t.cseg_f5_territory)`;
         return query.runSuiteQL({ query: sql, params: [to, to, from, to] }).asMappedResults()
             .concat(getJournals(from, to));
@@ -209,6 +228,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/render', 'N/file', 'N/enc
                    SUM(CASE WHEN t.trandate = TO_DATE(?, 'YYYY-MM-DD') THEN NVL(tal.credit, 0) - NVL(tal.debit, 0) ELSE 0 END) AS gp_today
             ${JOURNAL_FROM}
               AND tl.subsidiary IN (${COUNTRIES.map((c) => c.subsidiaryId).join(',')})
+              ${exclusionSql(to, JOURNAL_TERRITORY, false)}
             GROUP BY tl.subsidiary, ${JOURNAL_TERRITORY}`;
         return query.runSuiteQL({ query: sql, params: [to, to, from, to] }).asMappedResults();
     };
@@ -229,6 +249,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/render', 'N/file', 'N/enc
               AND tl.subsidiary = ${COUNTRIES[0].subsidiaryId}
               AND t.trandate BETWEEN TO_DATE(?, 'YYYY-MM-DD') AND TO_DATE(?, 'YYYY-MM-DD')
               AND NVL(BUILTIN.DF(t.cseg_f5_territory), '(none)') NOT IN (${excl})
+              ${exclusionSql(to, 'BUILTIN.DF(t.cseg_f5_territory)', true)}
             GROUP BY TO_CHAR(t.trandate, 'YYYY-MM-DD')
             ORDER BY 1`;
         const byDate = {};
@@ -244,6 +265,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/render', 'N/file', 'N/enc
             ${JOURNAL_FROM}
               AND tl.subsidiary = ${COUNTRIES[0].subsidiaryId}
               AND NVL(${JOURNAL_TERRITORY}, '(none)') NOT IN (${excl})
+              ${exclusionSql(to, JOURNAL_TERRITORY, false)}
             GROUP BY TO_CHAR(t.trandate, 'YYYY-MM-DD')`;
         query.runSuiteQL({ query: jsql, params: [from, to] }).asMappedResults().forEach(add);
         return Object.keys(byDate).sort().map((d) => ({ date: d, sales: round2(byDate[d].sales), gp: round2(byDate[d].gp) }));
@@ -411,7 +433,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/render', 'N/file', 'N/enc
 
     const renderFooter = (asOf, calendars, warnings) => {
         let h = `<p style="color:#666;font-size:11px;margin-top:18px">
-            Source: NetSuite invoices and credit memos to ${displayDate(asOf)}, product lines only, ex GST.
+            Source: NetSuite invoices and credit memos to ${displayDate(asOf)}, product lines only, ex GST${exclusionsApply(asOf) ? '; Indent and International sales excluded' : ''}.
             Budgeted MTD uses working days AU ${calendars.AU.elapsed}/${calendars.AU.total},
             NZ ${calendars.NZ.elapsed}/${calendars.NZ.total}.</p>`;
         if (warnings.length) {
@@ -573,5 +595,5 @@ ${rowsXml}
 
     const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
 
-    return { execute };
+    return { execute, _test: { getActuals, getDailyAU, exclusionsApply } };
 });

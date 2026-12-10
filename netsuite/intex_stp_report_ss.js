@@ -79,7 +79,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
         holNZ: 'custscript_stp_hol_nz'           // NZ public holidays, YYYY-MM-DD comma-separated - same list as the DSR
     };
 
-    const SIGNING_SECRET_ID = 'custsecret_stp_hmac';
+    const SIGNING_SECRET_ID = 'custsecret_stp_report_signing_key';
     const SALES_ACCOUNT = '40000';
     const COGS_ACCOUNT = '45000';
 
@@ -321,7 +321,7 @@ define(['N/query', 'N/email', 'N/runtime', 'N/log', 'N/file', 'N/encode', 'N/cry
         };
     };
 
-    // Signed like the Daily Sales Report: HMAC-SHA256 of the compact JSON (API Secret custsecret_stp_hmac),
+    // Signed like the Daily Sales Report: HMAC-SHA256 of the compact JSON (API Secret custsecret_stp_report_signing_key),
     // then a SHA-256 checksum of the compact JSON including the signature.
     const buildJson = (data, baseName) => {
         let key;
