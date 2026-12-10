@@ -4,7 +4,7 @@
  *
  * Reads the JSON data file NetSuite attaches to its daily STP email (schema intex-stp/2) and writes,
  * into the output folder:
- *   STP_Report_YYYY-MM-DD.html            the email body: Intex AU and Intex NZ, then one card per branch (embedded PNGs)
+ *   STP_Report_YYYY-MM-DD.html            the email body: Company AU and Company NZ, then one card per branch (embedded PNGs)
  *   STP_Report_YYYY-MM-DD.pdf             the same report as a one-page A4 PDF
  *   STP_Report_YYYY-MM-DD.manifest.json   what was produced; written LAST
  *
@@ -32,11 +32,11 @@ const BRANCH_STATUS = {
     SALES_GP_MET: { text: 'Branch sales and GP met', strong: true }
 };
 const INTEX_STATUS = {
-    INTEX_SALES_ON_TRACK: { text: 'Intex Sales bonus on track', strong: false },
-    INTEX_SALES_GP_ON_TRACK: { text: 'Intex Sales and GP bonus on track', strong: false },
-    INTEX_ACHIEVED: { text: 'Intex Sales bonus achieved', strong: true }
+    INTEX_SALES_ON_TRACK: { text: 'Company Sales bonus on track', strong: false },
+    INTEX_SALES_GP_ON_TRACK: { text: 'Company Sales and GP bonus on track', strong: false },
+    INTEX_ACHIEVED: { text: 'Company Sales bonus achieved', strong: true }
 };
-// Labels on the Intex AU / Intex NZ cards, from the same status codes as a branch.
+// Labels on the Company AU / Company NZ cards, from the same status codes as a branch.
 const INTEX_CARD_STATUS = {
     SALES_ON_TRACK: { text: 'Sales on track', strong: false },
     SALES_GP_ON_TRACK: { text: 'Sales and GP on track', strong: false },
@@ -90,7 +90,7 @@ const buildModel = (data) => {
     const ge = (v, t) => v !== null && v >= t;
     const statusOf = (m) => (ge(m.salesMonthPct, st) ? (ge(m.gpMonthPct, gt) ? 'SALES_GP_MET' : 'SALES_MET')
         : ge(m.salesMtdPct, st) ? (ge(m.gpMtdPct, gt) ? 'SALES_GP_ON_TRACK' : 'SALES_ON_TRACK') : null);
-    ['AU', 'NZ'].forEach((c) => { if ((data.intex[c].status || null) !== statusOf(data.intex[c])) warnings.push(`Intex ${c} status does not match its percentages; check the NetSuite script.`); });
+    ['AU', 'NZ'].forEach((c) => { if ((data.intex[c].status || null) !== statusOf(data.intex[c])) warnings.push(`Company ${c} status does not match its percentages; check the NetSuite script.`); });
     BRANCH_ORDER.forEach((n) => {
         const b = byName[n], ix = data.intex[b.country];
         const s = statusOf(b);
@@ -138,7 +138,7 @@ const twoBars = (m, x) => [
     { label: 'Sales vs MTD budget', pct: x.salesMtdPct, target: m.rules.salesTarget },
     { label: 'GP vs MTD budget', pct: x.gpMtdPct, target: m.rules.gpTarget }
 ];
-// Intex AU and NZ share one scale; all branches share another.
+// Company AU and NZ share one scale; all branches share another.
 const intexMax = (m) => yMaxFor(['AU', 'NZ'].reduce((a, c) => a.concat([m.intex[c].salesMtdPct, m.intex[c].gpMtdPct]), []));
 const branchMax = (m) => yMaxFor(m.branches.reduce((a, b) => a.concat([b.salesMtdPct, b.gpMtdPct]), []));
 const intexChart = (m, c, W, H) => barChart(twoBars(m, m.intex[c]), W, H, intexMax(m));
@@ -157,7 +157,7 @@ const sourceLine = (m) => {
     return `Month to date, ${displayDate(m.asOf)}. MTD budget = monthly budget × working days elapsed ÷ working days in the month `
         + `(${[wd('AU'), wd('NZ')].filter(Boolean).join(', ')}). "On track" = against the MTD budget; "met" and "achieved" = against the full month. `
         + 'Source: NetSuite invoices, credit memos and sales journals, product lines only, ex GST. NT is excluded. '
-        + 'Intex AU = VIC, NSW, QLD, SA, WA, TAS (AUD); Intex NZ = NZ (NZD).';
+        + 'Company AU = VIC, NSW, QLD, SA, WA, TAS (AUD); Company NZ = NZ (NZD).';
 };
 
 // ---------- Email (table-based, inline styles; charts as PNG data URIs) ----------
@@ -167,9 +167,9 @@ const renderEmail = (m, img) => {
     const intexCell = (c) => `<td width="50%" valign="top" style="padding:6px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.rule};background:#FFFFFF;font-family:${FONT}">
 <tr><td style="padding:10px 10px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td style="font-family:${FONT};font-size:16px;font-weight:bold;color:${C.ink};height:24px">Intex ${c}</td>
+<td style="font-family:${FONT};font-size:16px;font-weight:bold;color:${C.ink};height:24px">Company ${c}</td>
 <td align="right" style="font-family:${FONT}">${pill(INTEX_CARD_STATUS[m.intex[c].status]) || '&nbsp;'}</td></tr></table></td></tr>
-<tr><td style="padding:4px 4px 6px"><img src="${img['INTEX_' + c]}" width="306" alt="Intex ${c}: sales ${esc(pctText(m.intex[c].salesMtdPct))}, GP ${esc(pctText(m.intex[c].gpMtdPct))} of MTD budget" style="display:block;width:306px;max-width:100%;height:auto"></td></tr>
+<tr><td style="padding:4px 4px 6px"><img src="${img['INTEX_' + c]}" width="306" alt="Company ${c}: sales ${esc(pctText(m.intex[c].salesMtdPct))}, GP ${esc(pctText(m.intex[c].gpMtdPct))} of MTD budget" style="display:block;width:306px;max-width:100%;height:auto"></td></tr>
 </table></td>`;
     const branchRow = (b) => `<tr><td style="padding:6px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.rule};background:#FFFFFF;font-family:${FONT}">
@@ -215,7 +215,7 @@ h1 { margin: 2px 0 0; font-family: Georgia, serif; font-size: 20px; }
 .warn { color: ${BAD}; }
 </style></head><body>
 <div class="head"><div class="kick">STP REPORT &middot; MONTH TO DATE</div><h1>${esc(longDate(m.asOf))}</h1><div class="legend">${esc(LEGEND)}</div></div>
-<div class="grid">${['AU', 'NZ'].map((c) => `<div class="card"><div class="bhead"><h2>Intex ${c}</h2><div class="pills">${pill(INTEX_CARD_STATUS[m.intex[c].status])}</div></div>${intexChart(m, c, 340, 130)}</div>`).join('')}</div>
+<div class="grid">${['AU', 'NZ'].map((c) => `<div class="card"><div class="bhead"><h2>Company ${c}</h2><div class="pills">${pill(INTEX_CARD_STATUS[m.intex[c].status])}</div></div>${intexChart(m, c, 340, 130)}</div>`).join('')}</div>
 <div class="grid">${m.branches.map((b) => `<div class="card"><div class="bhead"><h2>${esc(b.name)} STP</h2><div class="pills">${branchPills(b, '<br>')}</div></div>${branchChart(m, b, 340, 118)}</div>`).join('')}
 <div class="notes"><div class="foot">${FOOTNOTE}</div>
 <div class="src">${esc(sourceLine(m))}${m.warnings.length ? `<div class="warn"><b>Check:</b><br>${m.warnings.map(esc).join('<br>')}</div>` : ''}</div></div></div>

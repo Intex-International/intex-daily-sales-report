@@ -47,8 +47,8 @@ if (good.status === 0) {
     const pdf = fs.readFileSync(base + '.pdf', 'latin1');
     const man = JSON.parse(fs.readFileSync(base + '.manifest.json', 'utf8'));
     ok(man.subject === 'STP REPORT - 15/12/2026' && man.status === 'ok', 'manifest subject and status');
-    ['Intex AU', 'Intex NZ', 'Branch sales on track', 'Branch sales and GP on track', 'Branch sales met',
-        'Branch sales and GP met', 'Intex Sales and GP bonus on track', 'Intex Sales bonus on track']
+    ['Company AU', 'Company NZ', 'Branch sales on track', 'Branch sales and GP on track', 'Branch sales met',
+        'Branch sales and GP met', 'Company Sales and GP bonus on track', 'Company Sales bonus on track']
         .forEach((t) => ok(html.includes(t), `HTML shows "${t}"`));
     ok(!/not achieved/i.test(html), 'HTML has no "not achieved" label');
     const pages = (pdf.match(/\/Type\s*\/Page[^s]/g) || []).length;
