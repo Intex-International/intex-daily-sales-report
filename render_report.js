@@ -145,7 +145,7 @@ ${!m.only || m.only.includes('BR') ? table('By branch', '', 'Branch', m.BR.rows.
 <tr><td style="padding-top:18px;border-bottom:1px solid ${C.rule}"></td></tr>
 <tr><td style="padding-top:12px;font-size:12px;color:${C.muted};font-family:${FONT}">
 ${legend(TIERS.good, 'on or above budget')}${legend(TIERS.bad, 'below budget')}<br><br>
-Source: NetSuite invoices and credit memos to ${displayDate(m.asOf)}, product lines only, ex GST.
+Source: NetSuite invoices and credit memos to ${displayDate(m.asOf)}, product lines only, ex GST.${exclNote(m.asOf)}
 ${m.warnings.length ? `<br><br><span style="color:${TIERS.bad.fg}"><b>Check:</b><br>${m.warnings.map(esc).join('<br>')}</span>` : ''}
 </td></tr>
 </table></div>`;
@@ -331,6 +331,8 @@ ${extra ? `<tr><td colspan="13" style="padding:8px 5px 3px 5px;font-size:6.5pt;f
 
     const parseYmd = (s) => { const [y, mo, d] = s.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, d)); };
     const displayDate = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
+    // From report date 1 Jan 2027 NetSuite leaves Indent and International sales out of the figures (decided 10 Dec 2026).
+    const exclNote = (asOf) => (String(asOf) >= '2027-01-01' ? ' Indent and International sales are excluded.' : '');
     const longDate = (s) => { const d = parseYmd(s); return `${DAYS_LONG[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS_LONG[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
 
     // ---------- Model from the NetSuite JSON ----------
@@ -432,7 +434,7 @@ ${table("Australian Daily Sales & GP's x Territory - Group 1", 'Territories', m.
 ${table("New Zealand Daily Sales & GP's x Territory - Group 1", 'Territories', m.NZ.rows, m.NZ.tot)}
 ${table("Group Daily Sales & GP's x Branch - Group 1", 'Branch', m.BR.rows, Object.assign({}, m.BR.tot, { name: 'AU Total' }), Object.assign({}, m.NZ.tot, { name: 'NZ *' }), '*NZ is in NZD and is not added to the AU total.')}
 <tr><td style="padding-top:16px;font-family:${F};font-size:11px;color:${C.muted}">
-Working days: AU ${m.cal.AU.elapsed} of ${m.cal.AU.total} &middot; NZ ${m.cal.NZ.elapsed} of ${m.cal.NZ.total}. Source: NetSuite invoices and credit memos to ${displayDate(m.asOf)}, product lines only, ex GST. Charts and the detailed layout are in the attached PDF.
+Working days: AU ${m.cal.AU.elapsed} of ${m.cal.AU.total} &middot; NZ ${m.cal.NZ.elapsed} of ${m.cal.NZ.total}. Source: NetSuite invoices and credit memos to ${displayDate(m.asOf)}, product lines only, ex GST.${exclNote(m.asOf)} Charts and the detailed layout are in the attached PDF.
 ${m.warnings.length ? `<br><br><span style="color:${RED.fg}"><b>Check:</b><br>${m.warnings.map(esc).join('<br>')}</span>` : ''}
 </td></tr>
 </table></div>`;
@@ -554,7 +556,7 @@ ${pdfCard('Month pace', 'cumulative AU sales vs target', paceChart(m.pace), pace
 ${pdfCard('Where the gap is', 'sales variance to budget MTD · AU in AUD, NZ in NZD', varianceChart(chartRows), '')}
 ${pdfCard('GP margin', 'actual (left) vs budgeted (right); marker = budgeted', marginChart(chartRows), '')}
 </div>
-<div class="foot">Working days AU ${m.cal.AU.elapsed}/${m.cal.AU.total} &middot; NZ ${m.cal.NZ.elapsed}/${m.cal.NZ.total}. Tables on pages 1–2. Source: NetSuite invoices and credit memos, product lines only, ex GST.</div>
+<div class="foot">Working days AU ${m.cal.AU.elapsed}/${m.cal.AU.total} &middot; NZ ${m.cal.NZ.elapsed}/${m.cal.NZ.total}. Tables on pages 1–2. Source: NetSuite invoices and credit memos, product lines only, ex GST.${exclNote(m.asOf)}</div>
 </section>
 </body></html>`;
     };
